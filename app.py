@@ -51,31 +51,44 @@ def load_dataset(filepath: str = "tourism_with_id.csv") -> pd.DataFrame:
     return df
 
 
-def run_benchmark(descriptions: list[str], keyword: str, sizes: list[int], repeats: int = 5):
+def run_benchmark(
+    descriptions: list[str],
+    keyword: str,
+    sizes: list[int],
+    repeats: int = 5,
+    mode: str = "Keduanya (Perbandingan)",
+):
     results = []
     pattern = keyword.lower()
+    run_iter = mode in ("Iteratif", "Keduanya (Perbandingan)")
+    run_rec = mode in ("Rekursif", "Keduanya (Perbandingan)")
 
     for n in sizes:
         subset = [desc.lower() for desc in descriptions[:n]]
-
-        start = time.perf_counter()
-        iter_matches = 0
-        for _ in range(repeats):
-            iter_matches = sum(naive_search_iterative(text, pattern) for text in subset)
-        iter_time_ms = ((time.perf_counter() - start) / repeats) * 1000
-
-        start = time.perf_counter()
-        for _ in range(repeats):
-            sum(naive_search_recursive(text, pattern) for text in subset)
-        rec_time_ms = ((time.perf_counter() - start) / repeats) * 1000
-
-        results.append({
+        row = {
             "Jumlah Destinasi (n)": n,
             "Total Karakter": sum(len(t) for t in subset),
-            "Kemunculan Kata": iter_matches,
-            "Iteratif (ms)": round(iter_time_ms, 4),
-            "Rekursif (ms)": round(rec_time_ms, 4),
-        })
+        }
+
+        matches = 0
+        if run_iter:
+            start = time.perf_counter()
+            for _ in range(repeats):
+                matches = sum(naive_search_iterative(text, pattern) for text in subset)
+            iter_time_ms = ((time.perf_counter() - start) / repeats) * 1000
+            row["Iteratif (ms)"] = round(iter_time_ms, 4)
+
+        if run_rec:
+            start = time.perf_counter()
+            for _ in range(repeats):
+                rec_matches = sum(naive_search_recursive(text, pattern) for text in subset)
+            rec_time_ms = ((time.perf_counter() - start) / repeats) * 1000
+            row["Rekursif (ms)"] = round(rec_time_ms, 4)
+            if not run_iter:
+                matches = rec_matches
+
+        row["Kemunculan Kata"] = matches
+        results.append(row)
 
     return pd.DataFrame(results)
 
@@ -147,21 +160,37 @@ max_data = len(df)
 # 4. SIDEBAR (PANEL KONTROL)
 # ==========================================
 
+PRESET_MAP = {
+    "pantai (Normal)": "pantai",
+    "sejarah (Normal)": "sejarah",
+    "alam (Normal)": "alam",
+    "zzzzz (Best Case — jarang cocok)": "zzzzz",
+    "yang (Mendekati Worst Case — banyak awalan cocok)": "yang",
+    "Custom...": None,
+}
+
 with st.sidebar:
     st.header("Pengaturan Uji")
-    preset = st.selectbox(
-        "Pilih Kata Kunci Cepat:",
-        options=["pantai", "sejarah", "alam", "kuliner", "budaya", "Custom..."],
+
+    mode = st.radio(
+        "Pilih Metode Algoritma:",
+        options=["Keduanya (Perbandingan)", "Iteratif", "Rekursif"],
+        index=0,
     )
-    if preset == "Custom...":
+
+    preset_label = st.selectbox(
+        "Pilih Kata Kunci / Skenario:",
+        options=list(PRESET_MAP.keys()),
+    )
+    if PRESET_MAP[preset_label] is None:
         keyword = st.text_input("Masukkan Kata Kunci (m):", value="candi")
     else:
-        keyword = preset
+        keyword = PRESET_MAP[preset_label]
 
     sizes_input = st.text_input(
-        f"Variasi Ukuran Data n (maks {max_data}):",
-        value=f"50, 100, 200, 300, {max_data}",
-        help="Pisahkan dengan koma, contoh: 50, 100, 200, 300, 437",
+        f"Variasi Ukuran Data n (1–{max_data}):",
+        value=f"1, 10, 50, 100, 200, 300, {max_data}",
+        help="Pisahkan dengan koma, contoh: 1, 10, 50, 100, 200, 300, 437",
     )
     repeats = st.slider("Pengulangan (Averaging):", min_value=1, max_value=15, value=5)
 
@@ -171,7 +200,7 @@ with st.sidebar:
     st.caption("**Tugas Besar AKA — S1IF-13-07**")
     st.caption(
         "• Hafidz Samai Syamsi (109082500183)\n"
-        "• Rafif Arfa Diapraja (109082500041)\n"
+        "• Rafif Arfa Dhiapraja (109082500041)\n"
         "• Naufal Bintang Pratama (109082500096)"
     )
 
@@ -182,7 +211,7 @@ with st.sidebar:
 st.markdown(
     f"""
     <div class="hero-box">
-        <div class="hero-badge">Kompleksitas Teoretis: O(n · m) &nbsp;|&nbsp; Dataset: {max_data} Destinasi Wisata</div>
+        <div class="hero-badge">Kompleksitas: Best Ω(n) | Worst O(n · m) &nbsp;|&nbsp; Dataset: {max_data} Destinasi Wisata</div>
         <h1 class="hero-title">Naive String Matching: Iteratif vs Rekursif</h1>
         <p class="hero-sub">Analisis performa pencarian kata kunci pada deskripsi destinasi wisata Indonesia (Indonesia Tourism Destination Dataset).</p>
     </div>
@@ -191,7 +220,7 @@ st.markdown(
 )
 
 if not run_btn:
-    st.info("Atur kata kunci dan ukuran data di panel sebelah kiri, lalu klik **Jalankan Analisis**.")
+    st.info("Pilih metode algoritma, kata kunci, dan ukuran data di panel sebelah kiri, lalu klik **Jalankan Analisis**.")
     st.stop()
 
 if not keyword.strip():
@@ -207,20 +236,32 @@ except ValueError:
     st.error(f"Format ukuran data n tidak valid. Masukkan angka 1 sampai {max_data} dipisahkan koma.")
     st.stop()
 
-with st.spinner("Menjalankan benchmark Iteratif vs Rekursif..."):
-    res_df = run_benchmark(df["Description"].tolist(), keyword.strip(), sizes, repeats)
+with st.spinner(f"Menjalankan benchmark ({mode})..."):
+    res_df = run_benchmark(df["Description"].tolist(), keyword.strip(), sizes, repeats, mode)
 
 # KPI Cards (ambil baris n terbesar)
 last = res_df.iloc[-1]
-iter_max = last["Iteratif (ms)"]
-rec_max = last["Rekursif (ms)"]
-speedup = rec_max / iter_max if iter_max > 0 else 0
 
-c1, c2, c3, c4 = st.columns(4)
-c1.metric("Ukuran Data Terbesar (n)", f"{int(last['Jumlah Destinasi (n)'])} destinasi")
-c2.metric(f"Kemunculan '{keyword}'", f"{int(last['Kemunculan Kata'])} kali")
-c3.metric("Iteratif (n terbesar)", f"{iter_max:.2f} ms")
-c4.metric("Rekursif (n terbesar)", f"{rec_max:.2f} ms", delta=f"{speedup:.2f}x lebih lambat", delta_color="inverse")
+if mode == "Keduanya (Perbandingan)":
+    iter_max = last["Iteratif (ms)"]
+    rec_max = last["Rekursif (ms)"]
+    speedup = rec_max / iter_max if iter_max > 0 else 0
+
+    c1, c2, c3, c4 = st.columns(4)
+    c1.metric("Ukuran Data Terbesar (n)", f"{int(last['Jumlah Destinasi (n)'])} destinasi")
+    c2.metric(f"Kemunculan '{keyword}'", f"{int(last['Kemunculan Kata'])} kali")
+    c3.metric("Iteratif (n terbesar)", f"{iter_max:.2f} ms")
+    c4.metric("Rekursif (n terbesar)", f"{rec_max:.2f} ms", delta=f"{speedup:.2f}x lebih lambat", delta_color="inverse")
+elif mode == "Iteratif":
+    c1, c2, c3 = st.columns(3)
+    c1.metric("Ukuran Data Terbesar (n)", f"{int(last['Jumlah Destinasi (n)'])} destinasi")
+    c2.metric(f"Kemunculan '{keyword}'", f"{int(last['Kemunculan Kata'])} kali")
+    c3.metric("Waktu Iteratif (n terbesar)", f"{last['Iteratif (ms)']:.2f} ms")
+else:
+    c1, c2, c3 = st.columns(3)
+    c1.metric("Ukuran Data Terbesar (n)", f"{int(last['Jumlah Destinasi (n)'])} destinasi")
+    c2.metric(f"Kemunculan '{keyword}'", f"{int(last['Kemunculan Kata'])} kali")
+    c3.metric("Waktu Rekursif (n terbesar)", f"{last['Rekursif (ms)']:.2f} ms")
 
 st.write("")
 
@@ -232,17 +273,19 @@ with tab_grafik:
     fig.patch.set_facecolor("white")
     ax.set_facecolor("#f8fafc")
 
-    ax.plot(
-        res_df["Jumlah Destinasi (n)"], res_df["Iteratif (ms)"],
-        marker="o", linewidth=2.5, markersize=7, color="#0284c7", label="Iteratif"
-    )
-    ax.plot(
-        res_df["Jumlah Destinasi (n)"], res_df["Rekursif (ms)"],
-        marker="s", linewidth=2.5, markersize=7, color="#e11d48", label="Rekursif"
-    )
+    if "Iteratif (ms)" in res_df.columns:
+        ax.plot(
+            res_df["Jumlah Destinasi (n)"], res_df["Iteratif (ms)"],
+            marker="o", linewidth=2.5, markersize=7, color="#0284c7", label="Iteratif"
+        )
+    if "Rekursif (ms)" in res_df.columns:
+        ax.plot(
+            res_df["Jumlah Destinasi (n)"], res_df["Rekursif (ms)"],
+            marker="s", linewidth=2.5, markersize=7, color="#e11d48", label="Rekursif"
+        )
 
     ax.set_title(
-        f"Perbandingan Waktu Eksekusi Naive String Matching (Kata Kunci: '{keyword}')",
+        f"Running Time Naive String Matching — {mode} (Kata Kunci: '{keyword}')",
         fontsize=12, fontweight="bold", pad=12, color="#0f172a"
     )
     ax.set_xlabel("Jumlah Destinasi Wisata (n)", fontsize=10, color="#334155")
